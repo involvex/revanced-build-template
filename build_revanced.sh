@@ -24,28 +24,32 @@ declare -a patches
 # Artifacts associative array aka dictionary
 declare -A artifacts
 
-
 if [ "$EXTENDED_SUPPORT" = "true" ]; then
-artifacts["revanced-cli.jar"]="inotia00/revanced-cli revanced-cli .jar"
-artifacts["revanced-integrations.jar"]="inotia00/revanced-integrations revanced-integrations .jar"
-artifacts["revanced-patches.jar"]="inotia00/revanced-patches revanced-patches .jar"
+  artifacts["revanced-cli.jar"]="inotia00/revanced-cli revanced-cli .jar"
+  artifacts["revanced-integrations.apk"]="inotia00/revanced-integrations revanced-integrations .apk"
+  artifacts["patches.rvp"]="inotia00/revanced-patches patches .rvp"
 else
-artifacts["revanced-integrations.apk"]="revanced/revanced-integrations revanced-integrations .apk"
-artifacts["revanced-cli.jar"]="revanced/revanced-cli revanced-cli .jar"
-artifacts["revanced-patches.jar"]="revanced/revanced-patches revanced-patches .jar"
+  artifacts["revanced-integrations.apk"]="revanced/revanced-integrations revanced-integrations .apk"
+  artifacts["revanced-cli.jar"]="revanced/revanced-cli revanced-cli .jar"
+  artifacts["patches.rvp"]="revanced/revanced-patches revanced-patches .rvp"
 fi
 artifacts["vanced-microG.apk"]="inotia00/VancedMicroG microg .apk"
-artifacts["apkeep"]="EFForg/apkeep apkeep-x86_64-unknown-linux-gnu"
+artifacts["apkeep"]="EFForg/apkeep apkeep-x86_64 ."
 
 ## Functions
 
 get_artifact_download_url() {
-    # Usage: get_download_url <repo_name> <artifact_name> <file_type>
+    # Usage: get_download_url <repo_name> <artifact_pattern> <file_type>
     local api_url result
     api_url="https://api.github.com/repos/$1/releases/latest"
     # shellcheck disable=SC2086
-    result=$(curl -s $api_url | jq ".assets[] | select(.name | contains(\"$2\") and contains(\"$3\") and (contains(\".sig\") | not)) | .browser_download_url")
-    echo "${result:1:-1}"
+    if [ -z "$3" ] || [ "$3" = "" ]; then
+        # No file type filter (for files without extensions like apkeep)
+        result=$(curl -s $api_url | jq -r ".assets[] | select(.name | test(\"$2\") and (test(\"\\.sig\"; \"i\") | not)) | .browser_download_url" | head -1)
+    else
+        result=$(curl -s $api_url | jq -r ".assets[] | select(.name | test(\"$2\") and contains(\"$3\") and (test(\"\\.sig\"; \"i\") | not)) | .browser_download_url" | head -1)
+    fi
+    echo "$result"
 }
 
 # Function for populating patches array, using a function here reduces redundancy & satisfies DRY principals
@@ -60,7 +64,7 @@ populate_patches() {
 
 # cleanup to fetch new revanced on next run
 if [[ "$1" == "clean" ]]; then
-    rm -f revanced-cli.jar revanced-integrations.apk revanced-patches.jar vanced-microG.apk
+    rm -f revanced-cli.jar patches.rvp revanced-integrations.apk vanced-microG.apk
     rm -rf build/*
     exit
 fi
@@ -74,7 +78,11 @@ for artifact in "${!artifacts[@]}"; do
     if [ ! -f "$artifact" ]; then
         echo "Downloading $artifact"
         # shellcheck disable=SC2086,SC2046
-        curl -sLo "$artifact" $(get_artifact_download_url ${artifacts[$artifact]})
+        downloaded_file=$(mktemp)
+        url=$(get_artifact_download_url ${artifacts[$artifact]})
+        curl -sLo "$downloaded_file" "$url"
+        # Rename to expected artifact name
+        mv "$downloaded_file" "$artifact"
     fi
 done
 
@@ -103,9 +111,8 @@ echo "************************************"
 
 if [ -f "com.google.android.youtube.apk" ]; then
     java -jar revanced-cli.jar patch \
-	-m revanced-integrations.apk \ 
-	-b revanced-patches.jar \
 	--mount \
+	-p patches.rvp -b \
         -e microg-support ${patches[@]} \
         $EXPERIMENTAL \
         -o "build/revanced-youtube-$(cat versions.json | grep -oP '(?<="com.google.android.youtube.apk": ")[^"]*')-root.apk" \
@@ -122,12 +129,11 @@ echo "************************************"
 
 if [ -f "com.google.android.youtube.apk" ]; then
     java -jar revanced-cli.jar patch \
-    	-m revanced-integrations.apk \
-    	-b revanced-patches.jar \
+    	-p patches.rvp -b \
         ${patches[@]} \
         $EXPERIMENTAL \
 	-o "build/revanced-youtube-$(cat versions.json | grep -oP '(?<="com.google.android.youtube.apk": ")[^"]*').apk" \
- 	com.google.android.youtube.apk
+  	com.google.android.youtube.apk
 else
     echo "Cannot find YouTube APK, skipping build"
 fi
@@ -140,9 +146,9 @@ echo "************************************"
 
 if [ -f "com.google.android.apps.youtube.music.apk" ]; then
     echo "Building Root APK"
-    java -jar revanced-cli.jar \
-    	-b revanced-patches.jar \
-     	--mount \
+    java -jar revanced-cli.jar patch \
+    	-p patches.rvp -b \
+      	--mount \
         -e microg-support ${patches[@]} \
         $EXPERIMENTAL \
         -o "build/revanced-music-$(cat versions.json | grep -oP '(?<="com.google.android.apps.youtube.music.apk": ")[^"]*')-root.apk" \
@@ -160,7 +166,7 @@ echo "************************************"
 if [ -f "com.google.android.apps.youtube.music.apk" ]; then
     echo "Building Non-root APK"
     java -jar revanced-cli.jar patch \
-    	-b revanced-patches.jar \
+    	-p patches.rvp -b \
         ${patches[@]} \
         $EXPERIMENTAL \
         -o "build/revanced-music-$(cat versions.json | grep -oP '(?<="com.google.android.apps.youtube.music.apk": ")[^"]*').apk" \
@@ -179,9 +185,8 @@ echo "************************************"
 if [ -f "com.zhiliaoapp.musically.apk" ]; then
     echo "Building Non-root APK"
     java -Xmx8192m -jar revanced-cli.jar patch \
-    	-m revanced-integrations.apk \
-     	-b revanced-patches.jar \
-        ${patches[@]} \
+    	-p patches.rvp -b \
+	${patches[@]} \
         $EXPERIMENTAL \
         -o "build/revanced-tiktok-$(cat versions.json | grep -oP '(?<="com.zhiliaoapp.musically.apk": ")[^"]*').apk" \
 	com.zhiliaoapp.musically.apk 
@@ -198,12 +203,11 @@ echo "************************************"
 if [ -f "tv.twitch.android.app.apk" ]; then
     echo "Building Non-root APK"
     java -jar revanced-cli.jar patch \
-    	-m revanced-integrations.apk \
-     	-b revanced-patches.jar \
+    	-p patches.rvp -b \
         ${patches[@]} \
         $EXPERIMENTAL \
         -o "build/revanced-twitch-$(cat versions.json | grep -oP '(?<="tv.twitch.android.app.apk": ")[^"]*').apk" \
-	tv.twitch.android.app.apk 
+	tv.twitch.android.app.apk
 else
     echo "Cannot find Twitch APK, skipping build"
 fi
@@ -244,4 +248,3 @@ if [ "$TWITCH_NONROOT" = "true" ] && [ "$EXTENDED_SUPPORT" != "true" ]; then
 else
 	printf "\nSkipping Twitch (nonroot) due to disabled config or ReVanced Extended support being enabled in build.targets"
 fi
-
