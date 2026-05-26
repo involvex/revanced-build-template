@@ -45,9 +45,9 @@ get_artifact_download_url() {
     # shellcheck disable=SC2086
     if [ -z "$3" ] || [ "$3" = "" ]; then
         # No file type filter (for files without extensions like apkeep)
-        result=$(curl -s $api_url | jq -r ".assets[] | select(.name | test(\"$2\") and (test(\"\\.sig\"; \"i\") | not)) | .browser_download_url" | head -1)
+        result=$(curl -s --connect-timeout 30 --max-time 60 "$api_url" | jq -r --arg p "$2" '.assets[] | select(.name | test($p)) | select(.name | endswith(".sig") | not) | .browser_download_url' | head -1)
     else
-        result=$(curl -s $api_url | jq -r ".assets[] | select(.name | test(\"$2\") and contains(\"$3\") and (test(\"\\.sig\"; \"i\") | not)) | .browser_download_url" | head -1)
+        result=$(curl -s --connect-timeout 30 --max-time 60 "$api_url" | jq -r --arg p "$2" --arg t "$3" '.assets[] | select(.name | test($p)) | select(.name | contains($t)) | select(.name | endswith(".sig") | not) | .browser_download_url' | head -1)
     fi
     echo "$result"
 }
@@ -80,9 +80,14 @@ for artifact in "${!artifacts[@]}"; do
         # shellcheck disable=SC2086,SC2046
         downloaded_file=$(mktemp)
         url=$(get_artifact_download_url ${artifacts[$artifact]})
-        curl -sLo "$downloaded_file" "$url"
-        # Rename to expected artifact name
-        mv "$downloaded_file" "$artifact"
+        if [ -n "$url" ]; then
+            curl -s --connect-timeout 60 --max-time 300 -Lo "$downloaded_file" "$url"
+            # Rename to expected artifact name
+            mv "$downloaded_file" "$artifact"
+        else
+            echo "ERROR: Could not find download URL for $artifact"
+            rm -f "$downloaded_file"
+        fi
     fi
 done
 
